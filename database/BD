@@ -1,0 +1,278 @@
+-- BASE DE DATOS: ARTEMIZ
+
+-- 1. EXTENSIONES (Para encriptar contraseñas)
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+
+-- 2. TIPOS DE DATOS (Listas predefinidas)
+CREATE TYPE rol_usuario AS ENUM ('administrador', 'ventas_delivery', 'logistica');
+CREATE TYPE evento_acceso AS ENUM ('ingreso', 'salida', 'fallo');
+
+-- ORDEN DEL FLUJO: Pendiente -> Diseno -> Sublimado -> Costura -> Listo -> Entregado
+CREATE TYPE estado_pedido AS ENUM (
+    'Pendiente',
+    'Diseno',
+    'Sublimado',
+    'Costura',
+    'Listo_para_entrega',
+    'Entregado'
+);
+
+CREATE TYPE tipo_alerta AS ENUM ('material', 'producto', 'pedido');
+CREATE TYPE tipo_movimiento_comision AS ENUM ('liquidacion', 'ajuste_resta', 'ajuste_suma');
+CREATE TYPE categoria_produccion AS ENUM ('costura', 'sublimado', 'logistica', 'ventas_delivery');
+CREATE TYPE categoria_tarea AS ENUM ('costura', 'sublimado', 'delivery');
+
+-- 3. TABLAS DE USUARIOS Y ACCESO
+CREATE TABLE usuarios (
+    id                  SERIAL PRIMARY KEY,
+    nombre_completo     VARCHAR(150) NOT NULL,
+    username            VARCHAR(50)  NOT NULL UNIQUE,
+    email               VARCHAR(150) UNIQUE,
+    password_hash       VARCHAR(255) NOT NULL,
+    rol                 rol_usuario  NOT NULL,
+    intentos_fallidos   SMALLINT     NOT NULL DEFAULT 0,
+    bloqueado_hasta     TIMESTAMP    NULL,
+    recovery_code_hash          VARCHAR(255) NULL,
+    recovery_code_expires_at    TIMESTAMP    NULL,
+    recovery_code_attempts      INTEGER      NOT NULL DEFAULT 0,
+    activo              BOOLEAN      NOT NULL DEFAULT TRUE,
+    creado_en           TIMESTAMP    NOT NULL DEFAULT NOW(),
+    actualizado_en      TIMESTAMP    NOT NULL DEFAULT NOW(),
+    CONSTRAINT chk_usuarios_intentos CHECK (intentos_fallidos >= 0),
+    CONSTRAINT chk_usuarios_recovery_attempts CHECK (recovery_code_attempts >= 0)
+);
+CREATE INDEX idx_usuarios_username ON usuarios(username);
+CREATE INDEX idx_usuarios_email ON usuarios(email);
+CREATE INDEX idx_usuarios_rol ON usuarios(rol);
+CREATE INDEX idx_usuarios_activo ON usuarios(activo);
+
+CREATE TABLE logs_acceso (
+    id          SERIAL PRIMARY KEY,
+    usuario_id  INTEGER REFERENCES usuarios(id),
+    ip          VARCHAR(45),
+    evento      evento_acceso NOT NULL,
+    browser     TEXT,
+    fecha_hora  TIMESTAMP NOT NULL DEFAULT NOW()
+);
+CREATE INDEX idx_logs_acceso_usuario ON logs_acceso(usuario_id);
+CREATE INDEX idx_logs_acceso_fecha ON logs_acceso(fecha_hora);
+CREATE INDEX idx_logs_acceso_evento ON logs_acceso(evento);
+
+-- 4. TABLAS DE CLIENTES Y CATÁLOGOS
+CREATE TABLE clientes (
+    id          SERIAL PRIMARY KEY,
+    nombre      VARCHAR(150) NOT NULL,
+    telefono    VARCHAR(30),
+    email       VARCHAR(150),
+    direccion   TEXT,
+    activo      BOOLEAN NOT NULL DEFAULT TRUE,
+    creado_en   TIMESTAMP NOT NULL DEFAULT NOW()
+);
+CREATE INDEX idx_clientes_activo ON clientes(activo);
+CREATE INDEX idx_clientes_nombre ON clientes(nombre);
+
+-- Catálogo de materiales (v1: solo consulta, sin stock real)
+CREATE TABLE materiales (
+    id              SERIAL PRIMARY KEY,
+    nombre          VARCHAR(100) NOT NULL,
+    tipo            VARCHAR(50),
+    unidad_medida   VARCHAR(20) NOT NULL DEFAULT 'unidad',
+    costo_unitario  NUMERIC(10,2) NOT NULL DEFAULT 0 CHECK (costo_unitario >= 0),
+    stock_minimo    NUMERIC(10,2) NOT NULL DEFAULT 0 CHECK (stock_minimo >= 0),
+    activo          BOOLEAN NOT NULL DEFAULT TRUE,
+    creado_en       TIMESTAMP NOT NULL DEFAULT NOW()
+);
+CREATE INDEX idx_materiales_activo ON materiales(activo);
+CREATE INDEX idx_materiales_nombre ON materiales(nombre);
+
+-- Tabla para stock de materiales (v2: creada pero no se usa en v1)
+CREATE TABLE stock_material (
+    id              SERIAL PRIMARY KEY,
+    material_id     INTEGER NOT NULL REFERENCES materiales(id),
+    cantidad        NUMERIC(10,2) NOT NULL DEFAULT 0 CHECK (cantidad >= 0),
+    ubicacion       VARCHAR(150),
+    actualizado_en  TIMESTAMP NOT NULL DEFAULT NOW(),
+    UNIQUE (material_id, ubicacion)
+);
+CREATE INDEX idx_stock_material_material ON stock_material(material_id);
+
+CREATE TABLE productos (
+    id              SERIAL PRIMARY KEY,
+    nombre          VARCHAR(100) NOT NULL,
+    tipo            VARCHAR(50),
+    descripcion     TEXT,
+    precio_venta    NUMERIC(10,2) NOT NULL DEFAULT 0 CHECK (precio_venta >= 0),
+    precio_docena   NUMERIC(10,2) NOT NULL DEFAULT 0 CHECK (precio_docena >= 0),
+    imagen_url      TEXT,
+    stock_minimo    NUMERIC(10,2) NOT NULL DEFAULT 0 CHECK (stock_minimo >= 0),
+    activo          BOOLEAN NOT NULL DEFAULT TRUE,
+    creado_en       TIMESTAMP NOT NULL DEFAULT NOW()
+);
+CREATE INDEX idx_productos_activo ON productos(activo);
+CREATE INDEX idx_productos_nombre ON productos(nombre);
+CREATE INDEX idx_productos_tipo ON productos(tipo);
+
+-- Inventario de productos (Base: sin sublimar / Lista: sublimado y cosido)
+CREATE TABLE stock_producto (
+    id              SERIAL PRIMARY KEY,
+    producto_id     INTEGER NOT NULL REFERENCES productos(id),
+    cantidad_base   NUMERIC(10,2) NOT NULL DEFAULT 0 CHECK (cantidad_base >= 0),
+    cantidad_lista  NUMERIC(10,2) NOT NULL DEFAULT 0 CHECK (cantidad_lista >= 0),
+    actualizado_en  TIMESTAMP NOT NULL DEFAULT NOW(),
+    UNIQUE (producto_id)
+);
+CREATE INDEX idx_stock_producto_producto ON stock_producto(producto_id);
+
+-- Receta de materiales (v2: fuera de alcance en v1)
+CREATE TABLE receta_producto (
+    id                  SERIAL PRIMARY KEY,
+    producto_id         INTEGER NOT NULL REFERENCES productos(id),
+    material_id         INTEGER NOT NULL REFERENCES materiales(id),
+    cantidad_requerida  NUMERIC(10,4) NOT NULL CHECK (cantidad_requerida > 0),
+    activo              BOOLEAN NOT NULL DEFAULT TRUE,
+    UNIQUE (producto_id, material_id)
+);
+CREATE INDEX idx_receta_producto_producto ON receta_producto(producto_id);
+
+-- 5. TABLAS DE PERSONAL Y TAREAS
+CREATE TABLE tareas (
+    id                  SERIAL PRIMARY KEY,
+    nombre              VARCHAR(100) NOT NULL,
+    categoria           categoria_tarea NOT NULL,
+    tarifa_unitaria     NUMERIC(10,2) NOT NULL DEFAULT 0 CHECK (tarifa_unitaria >= 0),
+    descripcion         TEXT,
+    activo              BOOLEAN NOT NULL DEFAULT TRUE
+);
+CREATE INDEX idx_tareas_categoria ON tareas(categoria);
+CREATE INDEX idx_tareas_activo ON tareas(activo);
+
+CREATE TABLE empleados (
+    id                  SERIAL PRIMARY KEY,
+    nombre              VARCHAR(150) NOT NULL,
+    telefono            VARCHAR(30),
+    numero_documento    VARCHAR(20),
+    categoria           categoria_produccion NOT NULL,
+    usuario_id          INTEGER UNIQUE REFERENCES usuarios(id),
+    activo              BOOLEAN NOT NULL DEFAULT TRUE
+);
+CREATE INDEX idx_empleados_categoria ON empleados(categoria);
+CREATE INDEX idx_empleados_activo ON empleados(activo);
+
+-- 6. TABLAS DE PEDIDOS
+CREATE TABLE pedidos (
+    id                      SERIAL PRIMARY KEY,
+    cliente_id              INTEGER NOT NULL REFERENCES clientes(id),
+    usuario_id              INTEGER REFERENCES usuarios(id),
+    estado                  estado_pedido NOT NULL DEFAULT 'Pendiente',
+    fecha_pedido            TIMESTAMP NOT NULL DEFAULT NOW(),
+    fecha_entrega_estimada  DATE,
+    ubicacion_entrega       TEXT,
+    direccion_entrega       TEXT,
+    comision_entrega        NUMERIC(10,2) NOT NULL DEFAULT 0 CHECK (comision_entrega >= 0),
+    delivery_especial       BOOLEAN NOT NULL DEFAULT FALSE,
+    total                   NUMERIC(10,2) NOT NULL DEFAULT 0 CHECK (total >= 0),
+    activo                  BOOLEAN NOT NULL DEFAULT TRUE,
+    fecha_sublimado         TIMESTAMP NULL,
+    fecha_listo_entrega     TIMESTAMP NULL,
+    fecha_entregado         TIMESTAMP NULL
+);
+CREATE INDEX idx_pedidos_estado ON pedidos(estado);
+CREATE INDEX idx_pedidos_fecha ON pedidos(fecha_pedido);
+CREATE INDEX idx_pedidos_activo ON pedidos(activo);
+CREATE INDEX idx_pedidos_cliente ON pedidos(cliente_id);
+CREATE INDEX idx_pedidos_entrega_estimada ON pedidos(fecha_entrega_estimada);
+
+CREATE TABLE detalle_pedidos (
+    id              SERIAL PRIMARY KEY,
+    pedido_id       INTEGER NOT NULL REFERENCES pedidos(id),
+    producto_id     INTEGER NOT NULL REFERENCES productos(id),
+    cantidad        INTEGER NOT NULL CHECK (cantidad > 0),
+    precio_unitario NUMERIC(10,2) NOT NULL CHECK (precio_unitario >= 0),
+    activo          BOOLEAN NOT NULL DEFAULT TRUE
+);
+CREATE INDEX idx_detalle_pedido ON detalle_pedidos(pedido_id);
+CREATE INDEX idx_detalle_producto ON detalle_pedidos(producto_id);
+
+-- 7. TABLAS DE PRODUCCIÓN Y COMISIONES
+CREATE TABLE registro_trabajo (
+    id              SERIAL PRIMARY KEY,
+    empleado_id     INTEGER REFERENCES empleados(id),
+    usuario_id      INTEGER REFERENCES usuarios(id),
+    pedido_id       INTEGER REFERENCES pedidos(id),
+    producto_id     INTEGER REFERENCES productos(id),
+    tarea_id        INTEGER NOT NULL REFERENCES tareas(id),
+    cantidad        INTEGER NOT NULL CHECK (cantidad > 0),
+    monto_comision  NUMERIC(10,2) NOT NULL DEFAULT 0 CHECK (monto_comision >= 0),
+    fecha           DATE NOT NULL DEFAULT CURRENT_DATE,
+    observaciones   TEXT,
+    activo          BOOLEAN NOT NULL DEFAULT TRUE,
+    CONSTRAINT chk_registro_trabajo_trabajador
+        CHECK ((empleado_id IS NOT NULL) <> (usuario_id IS NOT NULL))
+);
+CREATE INDEX idx_registro_trabajo_empleado ON registro_trabajo(empleado_id);
+CREATE INDEX idx_registro_trabajo_usuario ON registro_trabajo(usuario_id);
+CREATE INDEX idx_registro_trabajo_pedido ON registro_trabajo(pedido_id);
+CREATE INDEX idx_registro_trabajo_producto ON registro_trabajo(producto_id);
+CREATE INDEX idx_registro_trabajo_fecha ON registro_trabajo(fecha);
+
+CREATE TABLE comisiones (
+    id                      SERIAL PRIMARY KEY,
+    empleado_id             INTEGER REFERENCES empleados(id),
+    usuario_id              INTEGER REFERENCES usuarios(id),
+    registro_trabajo_id     INTEGER REFERENCES registro_trabajo(id),
+    tipo_movimiento         tipo_movimiento_comision NOT NULL DEFAULT 'liquidacion',
+    monto                   NUMERIC(10,2) NOT NULL,
+    observacion             TEXT,
+    creado_por              INTEGER REFERENCES usuarios(id),
+    fecha                   TIMESTAMP NOT NULL DEFAULT NOW(),
+    activo                  BOOLEAN NOT NULL DEFAULT TRUE,
+    CONSTRAINT chk_comisiones_trabajador
+        CHECK ((empleado_id IS NOT NULL) <> (usuario_id IS NOT NULL))
+);
+CREATE INDEX idx_comisiones_empleado ON comisiones(empleado_id);
+CREATE INDEX idx_comisiones_usuario ON comisiones(usuario_id);
+CREATE INDEX idx_comisiones_fecha ON comisiones(fecha);
+
+CREATE TABLE alertas_stock (
+    id              SERIAL PRIMARY KEY,
+    tipo            tipo_alerta NOT NULL,
+    referencia_id   INTEGER NOT NULL,
+    mensaje         TEXT NOT NULL,
+    leida           BOOLEAN NOT NULL DEFAULT FALSE,
+    atendida        BOOLEAN NOT NULL DEFAULT FALSE,
+    creado_en       TIMESTAMP NOT NULL DEFAULT NOW()
+);
+CREATE INDEX idx_alertas_leida ON alertas_stock(leida);
+CREATE INDEX idx_alertas_fecha ON alertas_stock(creado_en);
+CREATE INDEX idx_alertas_tipo ON alertas_stock(tipo);
+
+-- 8. DATO INICIAL (Solo el usuario Administrador)
+-- Usuario: admin | Contraseña: admin123
+INSERT INTO usuarios (nombre_completo, username, email, password_hash, rol)
+VALUES (
+    'Administrador Artemiz',
+    'admin',
+    'admin@artemiz.local',
+    crypt('admin123', gen_salt('bf')),
+    'administrador'
+);
+
+SELECT username, rol, (password_hash = crypt('admin123', password_hash)) AS password_correcta
+FROM usuarios 
+WHERE username = 'admin';
+
+DELETE FROM usuarios 
+WHERE username IN ('ventas', 'logistica');
+-- Usuario de Ventas (Contraseña: ven12)
+INSERT INTO usuarios (nombre_completo, username, password_hash, rol)
+VALUES ('Vendedor de Prueba', 'ventas', crypt('ven12345', gen_salt('bf')), 'ventas_delivery');
+
+-- Usuario de Logística (Contraseña: log12)
+INSERT INTO usuarios (nombre_completo, username, password_hash, rol)
+VALUES ('Logística de Prueba', 'logistica', crypt('log12345', gen_salt('bf')), 'logistica');
+
+-- 9. TAREAS BASE PARA COMISIONES
+INSERT INTO tareas (nombre, categoria, tarifa_unitaria, descripcion) VALUES
+    ('Sublimado general', 'sublimado', 0, 'Trabajo de sublimado'),
+    ('Costura general', 'costura', 0, 'Trabajo de costura'),
+    ('Delivery', 'delivery', 0, 'Entrega a domicilio');

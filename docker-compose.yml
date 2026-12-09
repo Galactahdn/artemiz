@@ -1,0 +1,98 @@
+# ============================================================
+# ARTEMIZ - PostgreSQL + backend NestJS + frontend React/Vite
+# ============================================================
+#
+# Uso rapido (con las variables del .env de la raiz):
+#   docker compose up --build
+#
+# Uso con un archivo de variables dedicado:
+#   cp .env.docker.example .env.docker
+#   docker compose --env-file .env.docker up --build
+#
+# Nota: los puertos 3000 y 5173 pueden estar ocupados por los servicios
+# locales. Detenlos antes de levantar Compose.
+
+name: artemiz
+
+services:
+  # ----------------------------------------------------------
+  # Base de datos PostgreSQL
+  # ----------------------------------------------------------
+  db:
+    image: postgres:16-alpine
+    container_name: artemiz-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-artemiz_db}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+    volumes:
+      - artemiz_pgdata:/var/lib/postgresql/data
+      # El entrypoint de la imagen solo ejecuta este script cuando el volumen
+      # esta vacio (primer arranque). En arranques posteriores se conserva la
+      # base existente.
+      - ./database/BD:/docker-entrypoint-initdb.d/01-BD.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    # Descomenta solo si necesitas conectar desde el host y no tienes otro
+    # PostgreSQL ocupando el puerto 5432.
+    # ports:
+    #   - "5432:5432"
+
+  # ----------------------------------------------------------
+  # Backend NestJS
+  # ----------------------------------------------------------
+  backend:
+    build:
+      context: ./artemiz-back-nest
+      dockerfile: Dockerfile
+    # Si despliegas desde Docker Hub, elimina el bloque "build:" y deja:
+    # image: <usuario>/artemiz-backend:latest
+    image: ${DOCKERHUB_USER:-artemiz}/artemiz-backend:latest
+    container_name: artemiz-backend
+    restart: unless-stopped
+    # JWT_SECRET, RECAPTCHA_SECRET_KEY, SMTP_* y demas variables del backend.
+    env_file:
+      - ./artemiz-back-nest/.env
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      # Dentro de la red de Compose la base se llama "db".
+      DB_HOST: db
+      DB_PORT: 5432
+      # Se alinean con las credenciales del servicio db.
+      DB_USER: ${POSTGRES_USER:-postgres}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      DB_NAME: ${POSTGRES_DB:-artemiz_db}
+    ports:
+      - "3000:3000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # ----------------------------------------------------------
+  # Frontend React + Vite servido por nginx
+  # ----------------------------------------------------------
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        # El frontend llama a /api y nginx lo reenvia al backend.
+        VITE_API_URL: /api
+        VITE_RECAPTCHA_SITE_KEY: ${VITE_RECAPTCHA_SITE_KEY:-}
+    # Si despliegas desde Docker Hub, elimina el bloque "build:" y deja:
+    # image: <usuario>/artemiz-frontend:latest
+    image: ${DOCKERHUB_USER:-artemiz}/artemiz-frontend:latest
+    container_name: artemiz-frontend
+    restart: unless-stopped
+    ports:
+      - "5173:80"
+    depends_on:
+      - backend
+
+volumes:
+  artemiz_pgdata:

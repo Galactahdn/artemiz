@@ -1,0 +1,29 @@
+node_modules
+dist
+build
+coverage
+
+# Variables de entorno (se pasan por docker-compose)
+.env
+.env.*
+!.env.example
+
+# Control de versiones
+.git
+.gitignore
+.gitattributes
+
+# Logs y temporales
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+*.tsbuildinfo
+.temp
+.tmp
+
+# Editores y sistema
+.vscode
+.idea
+.DS_Store

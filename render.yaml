@@ -1,0 +1,26 @@
+services:
+  - type: web
+    name: artemiz-api
+    runtime: node
+    plan: free
+    rootDir: artemiz-back-nest
+    buildCommand: npm ci && npm run build
+    startCommand: npm run start:prod
+    healthCheckPath: /api
+    envVars:
+      - key: NODE_VERSION
+        value: 22.12.0
+      - key: DB_HOST
+        sync: false
+      - key: DB_PORT
+        sync: false
+      - key: DB_USER
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+      - key: DB_NAME
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: RECAPTCHA_SECRET_KEY
+        sync: false

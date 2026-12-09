@@ -1,0 +1,107 @@
+# ============================================================
+# PostgreSQL para ARTEMIZ
+# ============================================================
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: artemiz-pg-pvc
+  labels:
+    app: artemiz-db
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: artemiz-db
+  labels:
+    app: artemiz-db
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: artemiz-db
+  # El PVC es ReadWriteOnce: se recrea el pod antes de montar el volumen
+  # en uno nuevo durante una actualizacion.
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        app: artemiz-db
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: postgres
+              containerPort: 5432
+          env:
+            # La imagen oficial de PostgreSQL espera POSTGRES_*; los valores
+            # se toman del ConfigMap y del Secret de ARTEMIZ.
+            - name: POSTGRES_DB
+              valueFrom:
+                configMapKeyRef:
+                  name: artemiz-config
+                  key: DB_NAME
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: artemiz-secret
+                  key: DB_USER
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: artemiz-secret
+                  key: DB_PASSWORD
+            # Subdirectorio recomendado al montar un PVC en
+            # /var/lib/postgresql/data.
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          volumeMounts:
+            - name: pgdata
+              mountPath: /var/lib/postgresql/data
+          readinessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 10
+          livenessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 5
+      volumes:
+        - name: pgdata
+          persistentVolumeClaim:
+            claimName: artemiz-pg-pvc
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: artemiz-db
+  labels:
+    app: artemiz-db
+spec:
+  type: ClusterIP
+  selector:
+    app: artemiz-db
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432
