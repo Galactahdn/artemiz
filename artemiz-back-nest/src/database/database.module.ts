@@ -17,6 +17,11 @@ export const PG_POOL = 'PG_POOL';
           user: config.get<string>('DB_USER'),
           password: config.get<string>('DB_PASSWORD'),
           database: config.get<string>('DB_NAME'),
+          ssl:
+            config.get<string>('NODE_ENV') === 'production' ||
+            config.get<string>('DB_SSL') === 'true'
+              ? { rejectUnauthorized: false }
+              : false,
         }),
     },
   ],

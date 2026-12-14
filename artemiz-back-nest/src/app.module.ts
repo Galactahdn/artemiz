@@ -36,6 +36,11 @@ import { RolesGuard } from './common/guards/roles.guard';
         database: configService.get<string>('DB_NAME'),
         autoLoadEntities: true,
         synchronize: false,
+        ssl:
+          configService.get<string>('NODE_ENV') === 'production' ||
+          configService.get<string>('DB_SSL') === 'true'
+            ? { rejectUnauthorized: false }
+            : false,
       }),
     }),
     DatabaseModule,
