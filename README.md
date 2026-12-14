@@ -7,10 +7,9 @@ Sistema de gestión interna para un negocio de productos y pedidos: pedidos, cli
 ## Especificaciones y arquitectura
 
 - **Frontend:** React 19, Vite, TypeScript y Bootstrap.
-- **Backend:** NestJS, TypeORM y PostgreSQL (`artemiz-back-nest/`), con documentación Swagger en `/api/docs`.
-- **Base de datos:** PostgreSQL (`artemiz_db` / Neon PostgreSQL con SSL) con extensión `pgcrypto`, tablas normalizadas (`tipos_trabajo`, `empleados`, etc.), flujo de estados de pedidos (`Pendiente` → `Diseño` → `Sublimado` → `Costura` → `Listo_para_entrega` → `Entregado`), registro de trabajo y liquidación de comisiones (`sublimado`, `costura` y `ventas_delivery`).
+- **Backend:** NestJS, TypeORM y PostgreSQL (`artemiz-back-nest/`), documentación Swagger en `/api/docs`.
+- **Base de datos:** PostgreSQL.
 - **Seguridad y acceso:** autenticación JWT, recuperación de contraseña por correo (SMTP) y verificación reCAPTCHA.
-- **Despliegue:** frontend en Vercel, backend en Render (`https://artemiz-back-nest.onrender.com`) y base de datos en Neon PostgreSQL.
 
 ## Requisitos
 
